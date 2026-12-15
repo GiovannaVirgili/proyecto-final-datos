@@ -759,21 +759,9 @@ se observan puntos por encima del 100% (hasta ~118%), algo habitual en
 este indicador del Banco Mundial porque compara graduados con la cohorte
 de edad teórica y los registros administrativos pueden incluir
 estudiantes fuera de la edad estándar o desfases de cohorte.</p>
-<p><strong>5.3 Países con mayor y menor tasa (2023)</strong></p>
-<pre class="r"><code>datos_unidos %&gt;%
-  filter(anio == 2023) %&gt;%
-  arrange(desc(tasa_primaria_f)) %&gt;%
-  select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %&gt;%
-  slice_head(n = 5)</code></pre>
-<pre><code># A tibble: 5 × 4
-  country_bm iso3  tasa_primaria_f poblacion_wiki
-  &lt;chr&gt;      &lt;chr&gt;           &lt;dbl&gt;          &lt;dbl&gt;
-1 Vanuatu    VUT              118.         320409
-2 Nepal      NPL              118.       29964614
-3 Tuvalu     TUV              114.           9816
-4 Fiji       FJI              114.         924145
-5 Gibraltar  GIB              111.          38471</code></pre>
-<pre class="r"><code>datos_unidos %&gt;%
+<p><strong>5.3 Países en los extremos de la tasa en 2023</strong></p>
+<pre class="r"><code># Cinco países con menor tasa en 2023
+datos_unidos %&gt;%
   filter(anio == 2023) %&gt;%
   arrange(tasa_primaria_f) %&gt;%
   select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %&gt;%
@@ -786,29 +774,49 @@ estudiantes fuera de la edad estándar o desfases de cohorte.</p>
 3 Angola       AGO              48.8       36749906
 4 Ethiopia     ETH              54.5      128691692
 5 Burkina Faso BFA              57.2       23025776</code></pre>
-<p>Los cinco países con menor tasa de finalización primaria femenina en
-2023 son todos africanos y se ubican muy por debajo del promedio
-(~91.7%):</p>
-<ul>
-<li><strong>Níger (NER):</strong> 44.8%, 26.2 millones de
-habitantes.</li>
-<li><strong>Malí (MLI):</strong> 47.1%, 23.8 millones.</li>
-<li><strong>Angola (AGO):</strong> 48.8%, 36.7 millones.</li>
-<li><strong>Etiopía (ETH):</strong> 54.5%, 128.7 millones.</li>
-<li><strong>Burkina Faso (BFA):</strong> 57.2%, 23.0 millones.</li>
-</ul>
-<p>Sus tamaños poblacionales son intermedios (entre 23 y 129 millones),
-lo que confirma que la baja finalización femenina en este grupo no
-responde al tamaño del país sino a factores regionales y estructurales
-de África subsahariana.</p>
-<p><strong>Limitaciones:</strong> la unión final tiene 243 filas porque
-solo incluye países/territorios presentes en ambas fuentes con dato no
-nulo en el Banco Mundial; además, la población de Wikipedia corresponde
-a estimaciones ONU al 1 de julio y la tasa proviene de registros
-administrativos del Banco Mundial al cierre del año, por lo que son
-referencias aproximadas del mismo año calendario y no una medición
-simultánea exacta.</p>
-<p><strong>6. Explicación escrita de cada decisión</strong></p>
+<pre class="r"><code># Cinco países con mayor tasa en 2023
+datos_unidos %&gt;%
+  filter(anio == 2023) %&gt;%
+  arrange(desc(tasa_primaria_f)) %&gt;%
+  select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %&gt;%
+  slice_head(n = 5)</code></pre>
+<pre><code># A tibble: 5 × 4
+  country_bm iso3  tasa_primaria_f poblacion_wiki
+  &lt;chr&gt;      &lt;chr&gt;           &lt;dbl&gt;          &lt;dbl&gt;
+1 Vanuatu    VUT              118.         320409
+2 Nepal      NPL              118.       29964614
+3 Tuvalu     TUV              114.           9816
+4 Fiji       FJI              114.         924145
+5 Gibraltar  GIB              111.          38471</code></pre>
+<p>En 2023 los extremos muestran dos realidades marcadamente
+distintas:</p>
+<p><strong>Los cinco países con menor tasa</strong> son todos africanos
+y están muy por debajo del promedio (~91.7%):</p>
+<p><strong>- Níger (NER):</strong> 44.8%, 26.2 millones de
+habitantes.</p>
+<p><strong>- Malí (MLI):</strong> 47.1%, 23.8 millones.</p>
+<p><strong>- Angola (AGO):</strong> 48.8%, 36.7 millones.</p>
+<p><strong>- Etiopía (ETH):</strong> 54.5%, 128.7 millones.</p>
+<p><strong>- Burkina Faso (BFA):</strong> 57.2%, 23.0 millones.</p>
+<p><strong>Los cinco países/territorios con mayor tasa</strong> superan
+todos el 110%:</p>
+<p><strong>- Vanuatu (VUT):</strong> 117.7%, 320,409 habitantes.</p>
+<p><strong>- Nepal (NPL):</strong> 117.6%, 29.96 millones.</p>
+<p><strong>- Tuvalu (TUV):</strong> 113.8%, 9,816 habitantes.</p>
+<p><strong>- Fiyi (FJI):</strong> 113.8%, 924,145 habitantes.</p>
+<p><strong>- Gibraltar (GIB):</strong> 110.7%, 38,471 habitantes.</p>
+<p>La brecha entre extremos es muy amplia (de 44.8% en Níger a 117.7% en
+Vanuatu), lo que indica que las diferencias regionales pesan más que el
+tamaño poblacional. Además, que las tasas máximas superen el 100% no es
+un error de limpieza ni del join, sino un comportamiento conocido del
+indicador del Banco Mundial (SE.PRM.CMPT.FE.ZS), que compara
+graduados/inscritos contra la cohorte teórica de edad y puede exceder el
+100% por estudiantes de mayor edad, repetición o desfases
+administrativos. En el grupo superior aparecen tanto territorios muy
+pequeños (Tuvalu, Gibraltar) como países de población intermedia (Nepal,
+Fiyi, Vanuatu), confirmando que el tamaño del país no determina la
+tasa.</p>
+<p>****6. Explicación escrita de cada decisión**</p>
 <p><strong>- Adquisición de datos:</strong> se combinaron dos fuentes
 reales y reproducibles sin archivos locales: la API JSON del Banco
 Mundial (“jsonlite::fromJSON” con “flatten = TRUE”) y la tabla scrapeada
@@ -851,6 +859,26 @@ para no sesgar promedios ni gráficos; no se imputaron valores
 artificiales. Los máximos ausentes en los rangos abiertos o en la
 población no afectaron las 243 filas finales porque el cruce requiere
 dato en ambas fuentes.</p>
+<p><strong>- Hallazgos y decisiones de interpretación:</strong> la
+muestra unida tiene <strong>121 observaciones en 2022</strong> (tasa
+media 93.4%, mediana 97.3%, población sumada 3,167 millones, 75.2% con
+tasa ≥90%) y <strong>122 en 2023</strong> (media 91.7%, mediana 96.1%,
+población sumada 4,477 millones, 70.5% ≥90%). El salto de población
+entre años (~1,310 millones) se explica porque entra en 2023 un país muy
+poblado sin dato en 2022. En extremos de 2023, los mínimos son africanos
+(<strong>Níger 44.8%</strong>, <strong>Malí 47.1%</strong>,
+<strong>Angola 48.8%</strong>, <strong>Etiopía 54.5%</strong>,
+<strong>Burkina Faso 57.2%</strong>) y los máximos superan el 110%
+(<strong>Vanuatu 117.7%</strong>, <strong>Nepal 117.6%</strong>,
+<strong>Tuvalu 113.8%</strong>, <strong>Fiyi 113.8%</strong>,
+<strong>Gibraltar 110.7%</strong>); que superen 100% no es error de
+limpieza, sino comportamiento conocido del indicador administrativo del
+Banco Mundial al comparar graduados con la cohorte teórica de edad. No
+se observa relación lineal fuerte entre tamaño poblacional y tasa de
+finalización femenina.</p>
+<p><strong>7. Exportación de la base procesada</strong></p>
+<pre class="r"><code>dir.create(&quot;data/processed&quot;, recursive = TRUE, showWarnings = FALSE)
+write_csv(datos_unidos, &quot;data/processed/datos_unidos.csv&quot;)</code></pre>
 
 
 
