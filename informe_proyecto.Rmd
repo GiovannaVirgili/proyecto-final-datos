@@ -311,7 +311,31 @@ Sus tamaños poblacionales son intermedios (entre 23 y 129 millones), lo que con
 **Limitaciones:** la unión final tiene 243 filas porque solo incluye países/territorios presentes en ambas fuentes con dato no nulo en el Banco Mundial; además, la población de Wikipedia corresponde a estimaciones ONU al 1 de julio y la tasa proviene de registros administrativos del Banco Mundial al cierre del año, por lo que son referencias aproximadas del mismo año calendario y no una medición simultánea exacta.
 
 
-**6. Explicación escrita de cada decisión**
+  **5.4 Países con mayor tasa en 2023**
+
+```{r}
+datos_unidos %>%
+  filter(anio == 2023) %>%
+  arrange(desc(tasa_primaria_f)) %>%
+  select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %>%
+  slice_head(n = 5)
+```
+
+En 2023, los cinco países/territorios con mayor tasa de finalización primaria femenina superan el 110%:
+
+**- Vanuatu (VUT):** 117.7%, 320,409 habitantes.
+
+**- Nepal (NPL):** 117.6%, 29,964,614 habitantes.
+
+**- Tuvalu (TUV):** 113.8%, 9,816 habitantes.
+
+**- Fiyi (FJI):** 113.8%, 924,145 habitantes.
+
+**- Gibraltar (GIB):** 110.7%, 38,471 habitantes.
+
+Que las tasas superen el 100% (hasta ~118%) no es un error de limpieza ni del join: es un comportamiento conocido del indicador del Banco Mundial (SE.PRM.CMPT.FE.ZS), que compara la cantidad de graduados/inscritos con la población en edad teórica de terminar primaria. Cuando hay estudiantes de mayor edad, repetición o desfases de cohorte en los registros administrativos, el cociente puede superar el 100%. Además, estos cinco casos incluyen tanto territorios muy pequeños (Tuvalu, Gibraltar) como países de población intermedia (Nepal, Fiyi, Vanuatu), lo que confirma que el tamaño poblacional no explica el exceso sobre 100%; ninguno de estos países coincide con los cinco de menor tasa de la sección 5.3 (todos africanos y por debajo del 58%).
+
+  ****6. Explicación escrita de cada decisión**
 
 **- Adquisición de datos:** se combinaron dos fuentes reales y reproducibles sin archivos locales: la API JSON del Banco Mundial ("jsonlite::fromJSON" con "flatten = TRUE") y la tabla scrapeada de Wikipedia ("rvest"). La API devolvió **532 filas × 10 columnas** y Wikipedia **238 filas × 6 columnas**; "glimpse()" y "nrow()" al inicio permitieron conocer tipos y formatos reales antes de transformar.
 
