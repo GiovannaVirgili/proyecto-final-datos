@@ -1,0 +1,327 @@
+---
+title: "Proyecto de Clase: Población y finalización de primaria femenina"
+author: "Giovanna Virgili"
+date: "2026-12-15"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  comment = ""
+)
+```
+
+
+**1. Adquisición de datos (API + Web Scraping)**
+
+Se combinan dos fuentes reales:
+- **API REST del Banco Mundial:** indicador "SE.PRM.CMPT.FE.ZS" (*Primary completion rate, female*) para 2022 y 2023, obtenido en formato JSON con "jsonlite::fromJSON()".
+- **Web scraping de Wikipedia:** tabla de población por país/dependencia de la ONU a (*"List_of_countries_and_dependencies_by_population_(United_Nations)")*, extraída con "rvest::read_html()" + "html_nodes("table")" + "html_table()".
+
+```{r}
+library(tidyverse)
+library(jsonlite)
+library(rvest)
+library(lubridate)
+library(stringr)
+
+# Fuente 1: API Banco Mundial
+url_bm <- "https://api.worldbank.org/v2/country/all/indicator/SE.PRM.CMPT.FE.ZS?format=json&date=2022:2023&per_page=10000"
+resp_bm <- fromJSON(url_bm, flatten = TRUE)
+
+meta_bm <- resp_bm[[1]]
+bm_raw  <- resp_bm[[2]]
+
+glimpse(bm_raw)
+nrow(bm_raw)
+
+# Fuente 2: Scraping Wikipedia
+url_wiki <- "https://en.wikipedia.org/wiki/List_of_countries_and_dependencies_by_population_(United_Nations)"
+wiki_raw <- read_html(url_wiki) %>%
+  html_nodes("table") %>%
+  html_table(fill = TRUE) %>%
+  .[[1]]
+
+glimpse(wiki_raw)
+nrow(wiki_raw)
+```
+
+La inspección inical con glimpse() muestra que la API del Banco Mundial devuelve **532 filas y 10 columnas**: los identificadores del país (country.value como <chr>, countryiso3code como <chr>), el año (date como <chr>, "2022"/"2023"), el valor numérico del indicador (value como <dbl>) y columnas de metadatos (unit, obs_status, decimal, indicator.id, indicator.value, country.id). Por su parte, la tabla scrapeada de Wikipedia trae **238 filas y 6 columnas**, todas en <chr>: Country or territory, las dos columnas de población Population(1 July 2022) y Population(1 July 2023) con comas de miles, Change(%) con signos, y las dos columnas de región que incluyen [1] en el encabezado.
+
+Se usó fromJSON(..., flatten = TRUE) porque la API v2 devuelve una lista con dos elementos (metadatos de paginación/fecha y la tabla de observaciones anidadas por país); aplanar simplifica convertir luego resp_bm[[2]] a tibble. En Wikipedia se seleccionó .[[1]] tras verificar con glimpse() que es la tabla principal de población por país/dependencia.
+
+
+**2. Tidydata**
+
+La API del Banco Mundial ya llega en formato ordenado (una fila por país-año, con "date" y "value" en columnas propias), pero la tabla de Wikipedia llega en formato ancho: tiene "Population(1 July 2022)" y "Population(1 July 2023)" como dos columnas separadas, y ambas vienen como "<chr>" con comas de miles. Para poder unirla con la API por año, pasamos Wikipedia a formato largo con "pivot_longer()" y separamos el año con "extract()".
+
+```{r tidy_wiki}
+wiki_largo <- wiki_raw %>%
+  rename(country_wiki = `Country or territory`) %>%
+  pivot_longer(
+    cols = matches("^Population\\("),
+    names_to = "col_anio",
+    values_to = "poblacion_wiki"
+  ) %>%
+  extract(
+    col_anio,
+    into = c("fecha_texto", "anio_wiki"),
+    regex = "^Population\\((.*) (\\d{4})\\)$"
+  ) %>%
+  mutate(
+    poblacion_wiki = parse_number(poblacion_wiki),
+    anio_wiki = as.integer(anio_wiki)
+  )
+
+glimpse(wiki_largo)
+```
+
+La tabla pasa de **238 filas × 6 columnas** a **476 filas × 7 columnas** (238 países/agregados × 2 años). En la salida de glimpse() se confirma:
+
+- fecha_texto (<chr>) captura "1 July".
+
+- anio_wiki (<int>) captura 2022 y 2023.
+
+- poblacion_wiki (<dbl>) convierte "8,021,407,192" en 8021407192 mediante parse_number().
+
+
+rename() usa backticks en `Country or territory` porque el encabezado original tiene espacios. matches("^Population\\(") selecciona solo las dos columnas de población y excluye Change(%) y las columnas de región (UN continentalregion[1], UN statisticalsubregion[1]), que quedan intactas como <chr>. extract() con grupos de captura (.*) y (\\d{4}) separa el texto de fecha y el año en dos columnas y convert implícito + as.integer() deja anio_wiki como entero, listo para coincidir con la API.
+
+
+**3. Limpiea de texto con regex y estandarización de fechas**
+
+  **3.1 Limpieza de nombres de países con stringr**
+
+Al revisar los nombres con "count()", además de ver que cada país/territorio tiene 2 observaciones (2022 y 2023), aparecen territorios escritos como "American Samoa (United States)" o "Anguilla (United Kingdom)", que al quitar los paréntesis quedarían pegados al país madre. Agregamos "str_remove("\\s*\\(.*\\)\\s*$")" antes de limpiar puntuación para eliminar la aclaración entre paréntesis al final del nombre.
+
+```{r}
+limpiar_pais <- function(x) {
+  tmp <- x %>%
+    str_to_lower() %>%
+    str_remove_all("\\[.*?\\]") %>%        
+    str_remove("\\s*\\(.*\\)\\s*$") %>%    
+    iconv(to = "ASCII//TRANSLIT") %>%      
+    str_remove_all("[^a-z\\s]") %>%        
+    str_squish()                           
+
+  case_when(
+    tmp == "russian federation" ~ "russia",
+    tmp %in% c("korea rep", "republic of korea") ~ "south korea",
+    tmp == "korea dem peoples rep" ~ "north korea",
+    tmp == "viet nam" ~ "vietnam",
+    tmp %in% c("turkiye", "turkey") ~ "turkey",
+    tmp == "iran islamic rep" ~ "iran",
+    tmp == "syrian arab republic" ~ "syria",
+    tmp == "egypt arab rep" ~ "egypt",
+    tmp == "yemen rep" ~ "yemen",
+    tmp == "venezuela rb" ~ "venezuela",
+    tmp == "bolivia plurinational state of" ~ "bolivia",
+    tmp %in% c("dem rep congo", "congo dem rep") ~ "dr congo",
+    tmp == "congo rep" ~ "republic of the congo",
+    tmp == "united states of america" ~ "united states",
+    TRUE ~ tmp
+  )
+}
+
+wiki_largo <- wiki_largo %>%
+  mutate(country_clean = limpiar_pais(country_wiki))
+
+# Verificamos que los territorios ya no traigan al país madre pegado
+wiki_largo %>%
+  filter(str_detect(country_clean, "samoa|anguilla|virgin|hong kong|macao")) %>%
+  count(country_clean) %>%
+  head(10)
+```
+
+"str_remove_all("\\[.*?\\]")" elimina notas al pie (`[a]`, `[1]`); "str_remove("\\s*\\(.*\\)\\s*$")" usa ancla "$" para borrar solo el paréntesis final; "iconv(..., "ASCII//TRANSLIT")" quita tildes para evitar problemas de codificación; "str_remove_all("[^a-z\\s]")" borra comas y puntuación ("Korea, Rep."` -> `"korea rep"); y "case_when()" sobre el vector intermedio "tmp" unifica equivalencias inequívocas con el Banco Mundial sin mezclar el pipe con "case_when()".
+
+
+  **3.2 Estandarización de fechas con lubridate**
+
+Convertimos el texto "1 July" junto con "anio_wiki" en una fecha "Date" real con "ymd()", y extraemos "anio" como "<int>" para que coincida con el tipo de `date` de la API del Banco Mundial. Además, convertimos la fecha de última actualización de los metadatos de la API.
+
+```{r}
+wiki_largo <- wiki_largo %>%
+  mutate(
+    fecha_ref = ymd(paste(anio_wiki, "07", "01", sep = "-")),
+    anio = as.integer(year(fecha_ref))
+  )
+
+# Fecha de actualización del Banco Mundial (viene como "YYYY-MM-DD")
+fecha_actualizacion_bm <- ymd(meta_bm$lastupdated)
+
+fecha_actualizacion_bm
+range(wiki_largo$fecha_ref)
+```
+
+Los resultados confirman que la estandarización fue correcta:
+
+- fecha_actualizacion_bm devuelve "2026-11-11", una fecha válida en clase Date extraída de los metadatos de la API.
+
+- range(wiki_largo$fecha_ref) devuelve "2022-07-01" y "2023-07-01", es decir, exactamente el 1 de julio de 2022 y de 2023, sin valores NA ni fechas imposibles.
+
+Se usó ymd() porque el texto ya viene en orden año-mes-día una vez pegadas las partes (paste(anio_wiki, "07", "01", sep = "-")), y se usó ymd() (y no ymd_hms()) para lastupdated porque la API devuelve solo fecha ("YYYY-MM-DD") sin componente de hora. Extraer anio = as.integer(year(fecha_ref)) garantiza que la clave de unión sea <int> en ambas tablas.
+
+
+  **3.3 Procesamiento de la API del Banco Mundial**
+
+```{r}
+bm_clean <- bm_raw %>%
+  as_tibble() %>%
+  transmute(
+    country_bm = country.value,
+    iso3 = countryiso3code,
+    anio = as.integer(date),
+    tasa_primaria_f = as.numeric(value)
+  ) %>%
+  mutate(
+    country_clean = limpiar_pais(country_bm),
+    fecha_bm = make_date(anio, 12, 31)
+  ) %>%
+  filter(!is.na(tasa_primaria_f))
+
+glimpse(bm_clean)
+nrow(bm_clean)
+sum(is.na(bm_clean$fecha_bm))
+
+wiki_filtrado <- wiki_largo %>%
+  filter(country_clean != "world")
+
+nrow(wiki_filtrado)
+nrow(bm_clean)
+
+datos_unidos <- bm_clean %>%
+  inner_join(
+    wiki_filtrado %>% select(country_clean, anio, poblacion_wiki, fecha_ref),
+    by = c("country_clean", "anio")
+  )
+
+nrow(datos_unidos)
+glimpse(datos_unidos)
+count(datos_unidos, anio)
+```
+
+La API devolvió 532 filas iniciales; tras filtrar !is.na(tasa_primaria_f) quedaron 355 filas × 6 columnas. En glimpse(bm_clean) se verifica que anio es <int>, tasa_primaria_f es <dbl>, fecha_bm es <date> y sum(is.na(bm_clean$fecha_bm)) devuelve 0, confirmando que no se generaron fechas inválidas.
+
+Utilizar "as.integer(date)" convierte el año de texto ("2022", "2023") a entero para que el tipo coincida con anio de Wikipedia. Se filtraron los NA en value porque el Banco Mundial devuelve filas vacías para países sin reporte en ese año. Se conservaron inicialmente los agregados regionales de la API ("Africa Eastern and Southern", "ARB", etc.), sabiendo que el inner_join posterior los descartará al no tener contraparte en la lista de países de Wikipedia.
+
+
+**4. Unión de fuentes y verificación**
+
+```{r}
+wiki_filtrado <- wiki_largo %>%
+  filter(country_clean != "world")
+
+nrow(wiki_filtrado)
+nrow(bm_clean)
+
+datos_unidos <- bm_clean %>%
+  inner_join(
+    wiki_filtrado %>% select(country_clean, anio, poblacion_wiki, fecha_ref),
+    by = c("country_clean", "anio")
+  )
+
+nrow(datos_unidos)
+glimpse(datos_unidos)
+count(datos_unidos, anio)
+```
+
+Antes de la unión:
+- "wiki_filtrado2 tiene **474 filas** (476 originales menos las 2 filas de `"world"`).
+- "bm_clean" tiene **355 filas**.
+
+Después del "inner_join()" por "c("country_clean", "anio")", "datos_unidos" queda con **243 filas × 8 columnas**: **121 observaciones en 2022** y **122 observaciones en 2023**. El "glimpse(datos_unidos)" confirma que "anio" es "<int>", "tasa_primaria_f" y "poblacion_wiki" son "<dbl>", y "fecha_bm" / "fecha_ref" son "<date>", sin países duplicados por año.
+
+Se usó "inner_join()" porque el análisis requiere únicamente países/territorios con datos simultáneos en ambas fuentes para el mismo año. Eliminar "world" antes del join evita mezclar el total global con los países. Verificar "nrow()" antes y después y "count(anio)" permite comprobar que no hubo duplicación de filas por nombres repetidos.
+
+**5. Hallazgos y gráficos**
+
+  **5.1 Resumen por año**
+  
+```{r}
+datos_unidos %>%
+  group_by(anio) %>%
+  summarise(
+    paises = n(),
+    tasa_media = round(mean(tasa_primaria_f, na.rm = TRUE), 1),
+    mediana_tasa = round(median(tasa_primaria_f, na.rm = TRUE), 1),
+    poblacion_total_millones = round(sum(poblacion_wiki, na.rm = TRUE) / 1e6, 1),
+    pct_mayor_90 = round(100 * mean(tasa_primaria_f >= 90, na.rm = TRUE), 1)
+  )
+```
+
+El resumen muestra una cantidad casi idéntica de países/territorios en ambos años (**121 en 2022 y 122 en 2023**):
+
+- **2022:** tasa media **93.4%**, mediana **97.3%**, población sumada **3,167 millones**, **75.2%** de los países con tasa ≥ 90%.
+- **2023:** tasa media **91.7%**, mediana **96.1%**, población sumada **4,477 millones**, **70.5%** con tasa ≥ 90%.
+
+El salto de población total (~1,310 millones entre 2022 y 2023) pese a que solo se agrega un país/territorio nuevo se explica porque en 2023 entra una economía muy poblada que no tenía dato en 2022 (el punto más a la derecha del gráfico, por encima de mil millones de habitantes). En paralelo, la tasa media y la mediana bajan levemente y el porcentaje ≥ 90% cae 4.7 puntos porcentuales, reflejo de la inclusión de ese país grande con tasa moderada y de pequeñas variaciones anuales en los reportes administrativos.
+
+
+  **5.2 Población vs. tasa de finalización femenina (2023)**
+
+```{r}
+datos_unidos %>%
+  filter(anio == 2023) %>%
+  ggplot(aes(x = poblacion_wiki, y = tasa_primaria_f)) +
+  geom_point(alpha = 0.6, color = "steelblue") +
+  scale_x_log10(labels = scales::comma) +
+  labs(
+    title = "Población vs. finalización de primaria femenina (2023)",
+    x = "Población (escala log10)",
+    y = "Tasa de finalización primaria femenina (%)"
+  ) +
+  theme_minimal()
+```
+
+En el gráfico de dispersión para 2023 (eje X en escala log10) no se observa una relación lineal marcada entre el tamaño poblacional y la tasa de finalización primaria femenina. La mayor densidad de países se concentra entre 1 millón y 100 millones de habitantes con tasas entre 90% y 105%, independientemente de su tamaño. Los valores más bajos (por debajo de 60%) aparecen en países de población intermedia (entre 20 y 130 millones), no en los más pequeños ni en el extremo superior. También se observan puntos por encima del 100% (hasta ~118%), algo habitual en este indicador del Banco Mundial porque compara graduados con la cohorte de edad teórica y los registros administrativos pueden incluir estudiantes fuera de la edad estándar o desfases de cohorte.
+
+
+  **5.3 Países con mayor y menor tasa (2023)**
+
+```{r}
+datos_unidos %>%
+  filter(anio == 2023) %>%
+  arrange(desc(tasa_primaria_f)) %>%
+  select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %>%
+  slice_head(n = 5)
+
+datos_unidos %>%
+  filter(anio == 2023) %>%
+  arrange(tasa_primaria_f) %>%
+  select(country_bm, iso3, tasa_primaria_f, poblacion_wiki) %>%
+  slice_head(n = 5)
+```
+
+Los cinco países con menor tasa de finalización primaria femenina en 2023 son todos africanos y se ubican muy por debajo del promedio (~91.7%):
+
+- **Níger (NER):** 44.8%, 26.2 millones de habitantes.
+- **Malí (MLI):** 47.1%, 23.8 millones.
+- **Angola (AGO):** 48.8%, 36.7 millones.
+- **Etiopía (ETH):** 54.5%, 128.7 millones.
+- **Burkina Faso (BFA):** 57.2%, 23.0 millones.
+
+Sus tamaños poblacionales son intermedios (entre 23 y 129 millones), lo que confirma que la baja finalización femenina en este grupo no responde al tamaño del país sino a factores regionales y estructurales de África subsahariana.
+
+
+**Limitaciones:** la unión final tiene 243 filas porque solo incluye países/territorios presentes en ambas fuentes con dato no nulo en el Banco Mundial; además, la población de Wikipedia corresponde a estimaciones ONU al 1 de julio y la tasa proviene de registros administrativos del Banco Mundial al cierre del año, por lo que son referencias aproximadas del mismo año calendario y no una medición simultánea exacta.
+
+
+**6. Explicación escrita de cada decisión**
+
+**- Adquisición de datos:** se combinaron dos fuentes reales y reproducibles sin archivos locales: la API JSON del Banco Mundial ("jsonlite::fromJSON" con "flatten = TRUE") y la tabla scrapeada de Wikipedia ("rvest"). La API devolvió **532 filas × 10 columnas** y Wikipedia **238 filas × 6 columnas**; "glimpse()" y "nrow()" al inicio permitieron conocer tipos y formatos reales antes de transformar.
+
+**- Ordenamiento (tidy data):** la tabla de Wikipedia venía en formato ancho con "Population(1 July 2022)" y "Population(1 July 2023)" en "<chr>" con comas de miles. Se pasó a formato largo con "pivot_longer()" + "extract()", separando "fecha_texto" y "anio_wiki", y se convirtió la población con "parse_number()". La tabla pasó de 238×6 a **476×7**; la API ya venía ordenada por país-año.
+
+**- Limpieza de texto con regex:** se aplicó "limpiar_pais()" en ambas fuentes con "str_to_lower()", "str_remove_all("\\[.*?\\]")" (notas al pie), "str_remove("\\s*\\(.*\\)\\s*$")" (para que "American Samoa (United States)" quedara como "american samoa" y no pegara el país madre), "iconv()" para tildes, 
+"str_remove_all("[^a-z\\s]")" para puntuación y "case_when()" para equivalencias oficiales ("Russian Federation" → "russia", "Korea, Rep."→ "south korea", "Viet Nam" → "vietnam"). Se comprobó con "count()".
+
+- **Estandarización de fechas:** "ymd()" de "lubridate" convirtió la fecha de referencia de Wikipedia a "Date" ("2022-07-01" y "2023-07-01"), y "ymd()" sobre "meta_bm$lastupdated" dio "2026-11-11". En la API se convirtió 2date" de "<chr>" a "<int>" con "as.integer()" y se creó "fecha_bm" con "make_date(anio, 12, 31)" sin ningún "NA".
+
+**- Unión de fuentes:** se filtró "world"" de Wikipedia (quedando **474 filas**) y se hizo "inner_join()" por "c("country_clean", "anio")" con las **355 filas** de "bm_clean". El resultado fueron **243 filas × 8 columnas** (**121 en 2022** y **122 en 2023**), sin duplicados por país-año y descartando automáticamente los agregados regionales del Banco Mundial que no tenían contraparte en Wikipedia.
+
+**- Valores faltantes ("NA"):** los "NA" de "value" en la API se filtraron antes del join ("filter(!is.na(tasa_primaria_f))") para no sesgar promedios ni gráficos; no se imputaron valores artificiales. Los máximos ausentes en los rangos abiertos o en la población no afectaron las 243 filas finales porque el cruce requiere dato en ambas fuentes.
